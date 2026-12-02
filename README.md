@@ -51,3 +51,20 @@ Use the status, client, and available region filters to build a field list. CSV 
 With Supabase configured, the database is the source of truth. The server reads and writes the sales and catalog feeds through the Supabase Data API, keeping the key server-side. Database change notifications are relayed to the dashboard via same-origin server-sent events. A 15-second revision check recovers missed notifications and only fetches the full dataset when it changes. The date rules continue to run against today's date in Nairobi. With no Supabase settings, the app continues to run in local workbook mode.
 
 The dashboard listens on loopback in Supabase mode. The Supabase key authenticates the backend to the database. A shared network deployment would also need dashboard user authentication.
+
+## Deploy to Vercel
+
+Deploy the repository root using Vercel's **Other** framework preset. The checked-in `vercel.json` sets the build command, static output, and API rewrites. The hosted function uses the same scheduling and Supabase code as local mode. It handles requests without starting the local Node listener.
+
+Add these variables in the Vercel project settings for the deployment environment, then redeploy.
+
+| Name | Value |
+| --- | --- |
+| `SUPABASE_URL` | HTTPS URL of the Supabase project |
+| `SUPABASE_SECRET_KEY` | Supabase server-only key. Alternatively use `SUPABASE_SERVICE_ROLE_KEY`. |
+| `ACCORD_DASHBOARD_USERNAME` | Username for the browser login prompt |
+| `ACCORD_DASHBOARD_PASSWORD` | Strong, unique password for the browser login prompt |
+
+Vercel reads the feeds already stored in Supabase. Hosted uploads replace the selected feed and accept batches up to 4 MB. Import local folders from the local app, or use the hosted upload controls. Hosted dashboards check the Supabase revision every 15 seconds and refresh immediately after their own uploads. Local dashboards also use their persistent Realtime event stream.
+
+To verify a deployment, open its URL, enter the dashboard credentials, and check the Supabase indicator. If the function still fails, open the deployment's Runtime Logs and match the request ID from the Vercel error page. A missing environment variable returns a configuration message with HTTP 503.

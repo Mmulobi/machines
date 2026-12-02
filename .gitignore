@@ -5,3 +5,4 @@ machine duration data/
 .env
 .env.*
 !.env.example
+.vercel/

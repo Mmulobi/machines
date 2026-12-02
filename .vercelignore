@@ -1,0 +1,6 @@
+.env
+.env.*
+sales data/
+machine duration data/
+node_modules/
+dist/

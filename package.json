@@ -3,13 +3,16 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "dev": "tsc && node --env-file-if-exists=.env --watch dist/server.js",
     "build": "tsc",
     "start": "node --env-file-if-exists=.env dist/server.js",
     "check": "tsc --noEmit",
-    "test": "tsc && node --test"
+    "test": "tsc && node --test",
+    "build:vercel": "tsc && node scripts/build-vercel.mjs"
   },
   "dependencies": {
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"

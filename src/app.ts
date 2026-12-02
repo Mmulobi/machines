@@ -41,6 +41,7 @@ let today = todayInNairobi();
 let busy = false;
 let initialError = false;
 let backend: 'local' | 'supabase' = 'local';
+let hosted = false;
 let revision = '';
 let events: EventSource | null = null;
 let activeRefresh: Promise<void> | null = null;
@@ -237,7 +238,7 @@ function renderTable() {
 
 function renderSources() {
   const shared = backend === 'supabase';
-  get('seed').hidden = !shared;
+  get('seed').hidden = !shared || hosted;
   get('reload-label').textContent = shared ? 'Refresh database' : 'Reload folders';
   get('source-description').textContent = shared
     ? 'Supabase is the active data source. Uploads replace the selected feed for all dashboards.'
@@ -325,12 +326,13 @@ async function fetchDataset(conditional = false) {
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || 'Could not refresh the data source.');
   backend = result.backend;
+  hosted = result.polling === true;
   revision = result.revision ?? '';
   dataset = result.dataset;
   initialError = false;
   refreshSchedule(true);
   setConnection(backend === 'supabase' ? 'database' : 'local');
-  if (backend === 'supabase' && !events) {
+  if (backend === 'supabase' && !hosted && !events) {
     events = new EventSource('/api/events');
     events.addEventListener('change', () => void sync());
   }
@@ -424,7 +426,8 @@ async function upload(input: HTMLInputElement) {
       else dataset.catalog = source;
       refreshSchedule(true);
     }
-    feedback(`${formatNumber(source.rows.length)} rows loaded and schedules recalculated.${source.issues.length ? ' Check the import issues below.' : ''}`);
+    const count = source.rowCount ?? source.rows.length;
+    feedback(`${formatNumber(count)} rows loaded and schedules recalculated.${source.issues.length ? ' Check the import issues below.' : ''}`);
   } catch (error) {
     feedback(error instanceof Error ? error.message : 'Upload failed.', true);
   } finally {
