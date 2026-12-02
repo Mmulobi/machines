@@ -16,8 +16,8 @@ function setEnv(t, settings) {
   }
 }
 
-async function invoke(url, { method = 'GET', headers = {}, body = [] } = {}) {
-  const request = Object.assign(Readable.from(body), {
+async function invoke(url, { method = 'GET', headers = {} } = {}) {
+  const request = Object.assign(Readable.from([]), {
     url, method, headers: { host: 'accord-example.vercel.app', ...headers },
   });
   const received = new Map();
@@ -47,7 +47,7 @@ test('Vercel dashboard protects pages and data and reports missing deployment se
   assert.equal((await invoke('/api/dashboard?__route=data', { headers: { authorization } })).status, 503);
 });
 
-test('Vercel routes serve the dashboard, read Supabase and persist authorized uploads', async t => {
+test('Vercel routes serve the dashboard, read Supabase and reject retired import endpoints', async t => {
   setEnv(t, {
     ACCORD_DASHBOARD_USERNAME: 'operator',
     ACCORD_DASHBOARD_PASSWORD: 'test-password',
@@ -57,12 +57,7 @@ test('Vercel routes serve the dashboard, read Supabase and persist authorized up
 
   const requests = t.mock.method(globalThis, 'fetch', async (url, options) => {
     assert.equal(url.host, 'project.example');
-    if (options.method === 'POST') {
-      const saved = JSON.parse(options.body);
-      assert.equal(saved.feed, 'catalog');
-      assert.equal(saved.source.rows[0].name, 'X-Ray Machine');
-      return new Response(null, { status: 201 });
-    }
+    assert.equal(options.method, undefined);
     return Response.json([]);
   });
   const headers = { authorization };
@@ -75,17 +70,8 @@ test('Vercel routes serve the dashboard, read Supabase and persist authorized up
   assert.equal(JSON.parse(data.body).backend, 'supabase');
   const noChange = await invoke('/api/dashboard?__route=data&revision=empty', { headers });
   assert.equal(noChange.status, 204);
-  const denied = await invoke('/api/dashboard?__route=upload-catalog', { headers, method: 'POST' });
-  assert.equal(denied.status, 403);
-  const form = new FormData();
-  form.append('files', new File(['Machine Name,Servicing Duration\nX-Ray Machine,1 year'], 'catalog.csv'));
-  const multipart = new Response(form);
-  const upload = await invoke('/api/dashboard?__route=upload-catalog', {
-    method: 'POST',
-    headers: { ...headers, 'x-accord-import': '1', 'content-type': multipart.headers.get('content-type') },
-    body: [Buffer.from(await multipart.arrayBuffer())],
-  });
-  assert.equal(upload.status, 200);
-  assert.deepEqual(JSON.parse(upload.body), { rowCount: 1, issues: [] });
-  assert.equal(requests.mock.callCount(), 3);
+  assert.equal((await invoke('/api/dashboard?__route=upload-catalog', { headers, method: 'POST' })).status, 404);
+  assert.equal((await invoke('/api/upload/sales', { headers, method: 'POST' })).status, 404);
+  assert.equal((await invoke('/api/seed', { headers, method: 'POST' })).status, 404);
+  assert.equal(requests.mock.callCount(), 2);
 });

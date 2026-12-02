@@ -1,12 +1,10 @@
-import { cadence, inQueue, makeSchedule, normalize, serviceOverrides, statuses, todayInNairobi } from './domain.js';
+import { cadence, inQueue, makeSchedule, normalize, statuses, todayInNairobi } from './domain.js';
 import type { Dataset, RecordView, Status } from './domain.js';
 
 const views = {
   queue: { label: 'Overview', title: 'Maintenance overview', description: 'Track equipment servicing across all client facilities.', table: 'Service queue', hint: 'Select a record to review its servicing details.' },
   clients: { label: 'Client explorer', title: 'Client explorer', description: 'Review maintenance schedules by facility.', table: 'Equipment by client', hint: 'Records are grouped by facility and ordered by service date.' },
-  excluded: { label: 'Non-serviceable', title: 'Non-serviceable items', description: 'Audit items with a rule of no scheduled maintenance.', table: 'Excluded sales records', hint: 'Each item here has an explicit no-servicing rule.' },
   review: { label: 'Data review', title: 'Data review', description: 'Resolve incomplete catalog mappings and sale dates.', table: 'Records requiring review', hint: 'Open a record to see why it is waiting for review.' },
-  sources: { label: 'Data sources', title: 'Data sources', description: 'Manage the sales workbooks and maintenance duration catalog.', table: '', hint: '' },
 } as const;
 type View = keyof typeof views;
 
@@ -26,8 +24,7 @@ const drawer = get<HTMLDialogElement>('detail');
 const pageSize = 10;
 const facilityNames = new Map<string, string>();
 const searchable = new WeakMap<RecordView, string>();
-type TableView = Exclude<View, 'sources'>;
-let ordered: Record<TableView, RecordView[]> = { queue: [], clients: [], excluded: [], review: [] };
+let ordered: Record<View, RecordView[]> = { queue: [], clients: [], review: [] };
 let recordIndex = new Map<string, RecordView>();
 let filterSignature = '';
 let searchFrame = 0;
@@ -38,10 +35,8 @@ let schedule: RecordView[] = [];
 let filtered: RecordView[] = [];
 let page = 0;
 let today = todayInNairobi();
-let busy = false;
 let initialError = false;
 let backend: 'local' | 'supabase' = 'local';
-let hosted = false;
 let revision = '';
 let events: EventSource | null = null;
 let activeRefresh: Promise<void> | null = null;
@@ -87,7 +82,6 @@ function refreshSchedule(updateFilters = false) {
     clients: [...queue].sort((a, b) =>
       (facilityNames.get(facilityKey(a)) ?? a.client).localeCompare(facilityNames.get(facilityKey(b)) ?? b.client)
       || facilityKey(a).localeCompare(facilityKey(b))),
-    excluded: schedule.filter(row => row.status === 'excluded').sort(byPriority),
     review: schedule.filter(needsReview).sort(byPriority),
   };
   filterSignature = '';
@@ -99,6 +93,7 @@ function refreshFilterOptions() {
   facilityNames.clear();
   const regions = new Map<string, string>();
   for (const row of schedule) {
+    if (row.status === 'excluded') continue;
     const key = facilityKey(row);
     if (!facilityNames.has(key)) facilityNames.set(key, row.client);
     if (row.region) regions.set(normalize(row.region), row.region);
@@ -120,22 +115,18 @@ function refreshFilterOptions() {
 }
 
 function renderCounts() {
-  const tally = { all: 0, overdue: 0, soon: 0, scheduled: 0, excluded: 0, mapping: 0, date: 0 };
-  let matchedRows = 0;
-  let unknownQuantities = 0;
+  const tally = { all: 0, overdue: 0, soon: 0, scheduled: 0, mapping: 0, date: 0 };
   for (const row of schedule) {
     if (row.interval === 6 || row.interval === 12) {
-      matchedRows++;
       const units = row.quantity ?? 1;
-      if (row.quantity === null) unknownQuantities++;
       tally.all += units;
-      if (inQueue(row)) tally[row.status] += units;
+      if (row.status === 'overdue' || row.status === 'soon' || row.status === 'scheduled') tally[row.status] += units;
       else tally.date++;
-    } else {
-      tally[row.status]++;
+    } else if (row.status === 'mapping') {
+      tally.mapping++;
     }
   }
-  for (const key of ['all', 'overdue', 'soon', 'scheduled', 'excluded'] as const) {
+  for (const key of ['all', 'overdue', 'soon', 'scheduled'] as const) {
     get(`kpi-${key}`).textContent = dataset ? formatNumber(tally[key]) : '—';
   }
   const queueTotal = tally.overdue + tally.soon + tally.scheduled;
@@ -151,13 +142,10 @@ function renderCounts() {
   get('soon-label').textContent = `Due within ${horizonSelect.value} days`;
   get('review-count').hidden = tally.mapping + tally.date === 0;
   get('review-count').textContent = formatNumber(tally.mapping + tally.date);
-  get('health').textContent = dataset
-    ? `${formatNumber(schedule.length)} sales rows parsed · ${formatNumber(matchedRows)} matched serviceable rows · ${formatNumber(tally.excluded)} non-serviceable rows · ${formatNumber(tally.mapping)} need mapping · ${formatNumber(tally.date)} need a date${unknownQuantities ? ` · ${formatNumber(unknownQuantities)} matched rows use one unit because quantity is unavailable` : ''}`
-    : 'Import diagnostics will appear when the workbooks load.';
+
 }
 
 function displayRows() {
-  if (view === 'sources') return [];
   const query = normalize(search.value).split(' ').filter(Boolean);
   const selected = statusSelect.value;
   const client = clientSelect.value;
@@ -209,9 +197,8 @@ function renderTable() {
       groupSizes.set(key, (groupSizes.get(key) ?? 0) + 1);
     }
   }
-  const empty = !dataset ? (initialError ? 'Data is unavailable. Try refreshing in Data sources.' : 'Loading equipment records…')
+  const empty = !dataset ? (initialError ? 'Data is unavailable. Refresh this page to try again.' : 'Loading equipment records…')
     : search.value || statusSelect.value !== 'all' || clientSelect.value || regionSelect.value ? 'No records match the current filters.'
-    : view === 'excluded' ? 'No sales records match a no-servicing rule.'
     : view === 'review' ? 'No sales records require review.' : 'There are no scheduled service records.';
   rows.innerHTML = visible.map((row, i) => {
     const key = facilityKey(row);
@@ -236,33 +223,9 @@ function renderTable() {
   });
 }
 
-function renderSources() {
-  const shared = backend === 'supabase';
-  get('seed').hidden = !shared || hosted;
-  get('reload-label').textContent = shared ? 'Refresh database' : 'Reload folders';
-  get('source-description').textContent = shared
-    ? 'Supabase is the active data source. Uploads replace the selected feed for all dashboards.'
-    : 'Reload local folders or upload a replacement batch for this session.';
-  get('service-overrides').innerHTML = serviceOverrides.map(rule =>
-    `<li>${encode(rule.name)} · ${rule.interval === 0 ? statuses.excluded : cadence(rule.interval)}</li>`).join('');
-  const issues: string[] = [];
-  for (const feed of ['sales', 'catalog'] as const) {
-    const source = dataset?.[feed];
-    const label = source?.kind === 'sample' ? 'Sample data' : source?.kind === 'upload' ? 'Session uploads' : 'Local folder';
-    get(`${feed}-summary`).textContent = source
-      ? `${label} · ${formatNumber(source.files.length)} files · ${formatNumber(source.rows.length)} rows` : 'Waiting for data';
-    get(`${feed}-files`).innerHTML = source?.files.map(file => `<li>${encode(file)}</li>`).join('') || '<li>No files loaded</li>';
-    issues.push(...source?.issues ?? []);
-  }
-  get('issue-panel').hidden = !issues.length;
-  get('issue-summary').textContent = `${formatNumber(issues.length)} import ${issues.length === 1 ? 'issue' : 'issues'}`;
-  get('issues').innerHTML = issues.map(issue => `<li>${encode(issue)}</li>`).join('');
-}
-
 function render() {
   renderCounts();
-  if (view === 'sources') renderSources();
-  else renderTable();
+  renderTable();
 }
 
 function navigate(next: View) {
@@ -282,12 +245,9 @@ function navigate(next: View) {
   get('page-description').textContent = current.description;
   get('table-heading').textContent = current.table;
   get('table-description').textContent = current.hint;
-  get('manage').hidden = view === 'sources';
   get('queue-summary').hidden = view !== 'queue';
   get('page-title').closest<HTMLElement>('.page-heading')!.dataset.viewPage = view;
   get('kpis').hidden = view !== 'queue';
-  get('records-panel').hidden = view === 'sources';
-  get('sources-panel').hidden = view !== 'sources';
   get('status-wrap').hidden = view !== 'queue' && view !== 'clients';
   get('horizon-wrap').hidden = view !== 'queue' && view !== 'clients';
   document.querySelectorAll<HTMLButtonElement>('[data-view]').forEach(button => {
@@ -296,7 +256,7 @@ function navigate(next: View) {
   });
   render();
   if (changed && !reduceMotion.matches) {
-    const panel = get(next === 'sources' ? 'sources-panel' : 'records-panel');
+    const panel = get('records-panel');
     panel.getAnimations().forEach(animation => animation.cancel());
     panel.animate(
       [{ opacity: 0.72, transform: 'translateY(6px)' }, { opacity: 1, transform: 'translateY(0)' }],
@@ -312,13 +272,6 @@ function feedback(message: string, error = false) {
   box.textContent = message;
 }
 
-function setBusy(value: boolean) {
-  busy = value;
-  get<HTMLButtonElement>('reload').disabled = value;
-  get<HTMLButtonElement>('seed').disabled = value;
-  document.querySelectorAll<HTMLInputElement>('[data-feed]').forEach(input => { input.disabled = value; });
-}
-
 async function fetchDataset(conditional = false) {
   const params = conditional ? '?' + new URLSearchParams({ revision }) : '';
   const response = await fetch('/api/data' + params);
@@ -326,13 +279,12 @@ async function fetchDataset(conditional = false) {
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || 'Could not refresh the data source.');
   backend = result.backend;
-  hosted = result.polling === true;
   revision = result.revision ?? '';
   dataset = result.dataset;
   initialError = false;
   refreshSchedule(true);
   setConnection(backend === 'supabase' ? 'database' : 'local');
-  if (backend === 'supabase' && !hosted && !events) {
+  if (backend === 'supabase' && result.polling !== true && !events) {
     events = new EventSource('/api/events');
     events.addEventListener('change', () => void sync());
   }
@@ -345,7 +297,7 @@ function setConnection(state: 'database' | 'local' | 'retry') {
 }
 
 function sync() {
-  if (busy || backend !== 'supabase' || activeRefresh) return activeRefresh;
+  if (backend !== 'supabase' || activeRefresh) return activeRefresh;
   activeRefresh = fetchDataset(true).then(() => {
     if (syncFailed) feedback('');
     syncFailed = false;
@@ -358,87 +310,22 @@ function sync() {
   return activeRefresh;
 }
 
-async function reload(announce = false) {
-  if (busy) return;
-  setBusy(true);
-  if (announce) feedback('Refreshing records…');
+async function loadDashboard() {
   try {
-    await activeRefresh;
-    page = 0;
     await fetchDataset();
-    syncFailed = false;
-    feedback(announce ? 'Data refreshed and schedules recalculated.'
-      : dataset?.sales.kind === 'sample' ? 'Sample data is active. Add local workbooks or upload files in Data sources.' : '');
+    if (dataset?.sales.kind === 'sample') feedback('Sample data is active.');
   } catch (error) {
     initialError = true;
     setConnection('retry');
-    feedback(error instanceof Error ? error.message : 'Unable to load source data.', true);
+    feedback(error instanceof Error ? error.message : 'Unable to load dashboard data.', true);
     render();
-  } finally {
-    setBusy(false);
-  }
-}
-
-async function seedDatabase() {
-  if (busy) return;
-  setBusy(true);
-  feedback('Importing local workbooks into Supabase…');
-  try {
-    await activeRefresh;
-    const response = await fetch('/api/seed', { method: 'POST', headers: { 'X-Accord-Import': '1' } });
-    if (!response.ok) throw new Error((await response.json()).error || 'Folder import failed.');
-    await fetchDataset();
-    feedback('Folder import finished. Existing Supabase feeds were preserved.');
-  } catch (error) {
-    feedback(error instanceof Error ? error.message : 'Folder import failed.', true);
-  } finally {
-    setBusy(false);
-  }
-}
-
-async function upload(input: HTMLInputElement) {
-  const feed = input.dataset.feed as keyof Dataset;
-  if (!input.files?.length || busy) return;
-  if (!dataset) {
-    feedback('Refresh the data source before importing replacements.', true);
-    return;
-  }
-  const body = new FormData();
-  for (const file of input.files) body.append('files', file);
-  input.value = '';
-  setBusy(true);
-  feedback('Reading uploaded files…');
-  try {
-    await activeRefresh;
-    const response = await fetch(`/api/upload/${feed}`, { method: 'POST', headers: { 'X-Accord-Import': '1' }, body });
-    const source = await response.json();
-    if (!response.ok) throw new Error(source.error || source.issues?.join(' ') || 'No usable rows were found in the uploaded batch.');
-    page = 0;
-    if (backend === 'supabase') {
-      try { await fetchDataset(); } catch {
-        syncFailed = true;
-        setConnection('retry');
-        feedback('The upload was saved in Supabase. The dashboard will retry refreshing.', true);
-        return;
-      }
-    } else {
-      if (feed === 'sales') dataset.sales = source;
-      else dataset.catalog = source;
-      refreshSchedule(true);
-    }
-    const count = source.rowCount ?? source.rows.length;
-    feedback(`${formatNumber(count)} rows loaded and schedules recalculated.${source.issues.length ? ' Check the import issues below.' : ''}`);
-  } catch (error) {
-    feedback(error instanceof Error ? error.message : 'Upload failed.', true);
-  } finally {
-    setBusy(false);
   }
 }
 
 function openDetails(row: RecordView) {
   const calculation = row.due && row.date
     ? `${dateLabel(row.date)} + ${cadence(row.interval)} = ${dateLabel(row.due)}`
-    : row.status === 'excluded' ? 'This catalog entry has no maintenance interval.' : 'A service date cannot be calculated yet.';
+    : 'A service date cannot be calculated yet.';
   const metadata = [['Workbook location', row.source], ...Object.entries(row.metadata)];
   get('detail-content').innerHTML = `
     <h2 id="detail-title">${encode(row.item)}</h2><p>${encode(row.client)}</p>${badge(row.status)}
@@ -487,7 +374,6 @@ document.querySelectorAll<HTMLButtonElement>('[data-view]').forEach(button => {
 document.querySelectorAll<HTMLButtonElement>('[data-kpi]').forEach(button => {
   button.addEventListener('click', () => {
     const key = button.dataset.kpi ?? 'all';
-    if (key === 'excluded') return navigate('excluded');
     if (key === 'all') {
       search.value = '';
       clientSelect.value = '';
@@ -498,11 +384,6 @@ document.querySelectorAll<HTMLButtonElement>('[data-kpi]').forEach(button => {
     renderTable();
   });
 });
-get('manage').addEventListener('click', () => navigate('sources'));
-get('reload').addEventListener('click', () => void reload(true));
-get('seed').addEventListener('click', () => void seedDatabase());
-document.querySelectorAll<HTMLInputElement>('input[data-feed]').forEach(input =>
-  input.addEventListener('change', () => void upload(input)));
 function flushSearch() {
   if (!searchFrame) return;
   cancelAnimationFrame(searchFrame);
@@ -542,4 +423,4 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden) void sync();
 });
 refreshSchedule();
-void reload();
+void loadDashboard();

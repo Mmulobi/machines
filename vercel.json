@@ -4,20 +4,32 @@
   "buildCommand": "npm run build:vercel",
   "outputDirectory": "dist/site",
   "functions": {
-    "api/dashboard.js": { "includeFiles": "public/index.html" }
+    "api/dashboard.js": {
+      "includeFiles": "public/index.html"
+    }
   },
   "rewrites": [
-    { "source": "/", "destination": "/api/dashboard?__route=home" },
-    { "source": "/api/data", "destination": "/api/dashboard?__route=data" },
-    { "source": "/api/upload/sales", "destination": "/api/dashboard?__route=upload-sales" },
-    { "source": "/api/upload/catalog", "destination": "/api/dashboard?__route=upload-catalog" }
+    {
+      "source": "/",
+      "destination": "/api/dashboard?__route=home"
+    },
+    {
+      "source": "/api/data",
+      "destination": "/api/dashboard?__route=data"
+    }
   ],
   "headers": [
     {
       "source": "/(.*)",
       "headers": [
-        { "key": "X-Content-Type-Options", "value": "nosniff" },
-        { "key": "Content-Security-Policy", "value": "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" }
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+        }
       ]
     }
   ]

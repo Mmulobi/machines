@@ -4,11 +4,9 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
-import { loadDataset, parseFiles, supportedFile, type WorkbookFile } from './ingest.js';
+import { loadDataset } from './ingest.js';
 import { configuredStore } from './supabase.js';
 
-const localMaxUpload = 25 * 1024 * 1024;
-const hostedMaxUpload = 4 * 1024 * 1024;
 const compress = promisify(gzip);
 const hash = (value: string) => createHash('sha256').update(value).digest();
 
@@ -44,35 +42,6 @@ function sendDataset(request: IncomingMessage, response: ServerResponse, data: u
   return sendContent(request, response, Buffer.from(JSON.stringify(data)), 'application/json', 'no-store');
 }
 
-async function uploadedFiles(request: IncomingMessage, maxUpload: number) {
-  const type = request.headers['content-type'];
-  if (!type?.startsWith('multipart/form-data;')) throw new RequestError(400, 'Choose Excel or CSV files to upload.');
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
-    size += chunk.length;
-    if (size > maxUpload) {
-      request.resume();
-      throw new RequestError(413, `The upload exceeds the ${maxUpload / 1024 / 1024} MB batch limit.`);
-    }
-    chunks.push(chunk);
-  }
-  let form: FormData;
-  try {
-    form = await new Response(Buffer.concat(chunks), { headers: { 'Content-Type': type } }).formData();
-  } catch {
-    throw new RequestError(400, 'The upload could not be read.');
-  }
-  const entries = form.getAll('files');
-  if (!entries.length || entries.some(entry => typeof entry === 'string' || !supportedFile.test(entry.name) || !entry.size)) {
-    throw new RequestError(400, 'Select nonempty .xlsx, .xls, or .csv files.');
-  }
-  return Promise.all(entries.map(async (entry): Promise<WorkbookFile> => {
-    const file = entry as File;
-    return { name: file.name, content: new Uint8Array(await file.arrayBuffer()) };
-  }));
-}
-
 const assets: Record<string, [string, string]> = {
   '/': ['public/index.html', 'text/html'],
   '/styles.css': ['public/styles.css', 'text/css'],
@@ -83,8 +52,6 @@ const assets: Record<string, [string, string]> = {
 const hostedRoutes = {
   home: '/',
   data: '/api/data',
-  'upload-sales': '/api/upload/sales',
-  'upload-catalog': '/api/upload/catalog',
 };
 
 export function createDashboardHandler({ hosted = false } = {}) {
@@ -133,9 +100,6 @@ export function createDashboardHandler({ hosted = false } = {}) {
           throw new RequestError(403, 'Use a loopback address to open the dashboard.');
         }
       }
-      if (store && request.method === 'POST' && request.headers['x-accord-import'] !== '1') {
-        throw new RequestError(403, 'Start this import from the dashboard.');
-      }
       if (request.method === 'GET' && path === '/api/data') {
         if (!store) return await sendDataset(request, response, { backend: 'local', dataset: await loadDataset() });
         const result = await store.read(url.searchParams.get('revision'));
@@ -155,28 +119,6 @@ export function createDashboardHandler({ hosted = false } = {}) {
           listeners.delete(response);
         });
         return;
-      }
-      if (store && !hosted && request.method === 'POST' && path === '/api/seed') {
-        const dataset = await loadDataset();
-        if (dataset.sales.kind === 'sample' || (!dataset.sales.rows.length && !dataset.catalog.rows.length)) {
-          throw new RequestError(422, 'No usable folder workbooks were found. Upload a workbook to import it.');
-        }
-        await store.seed(dataset);
-        notify();
-        return sendJson(response, 200, { ok: true });
-      }
-      if (request.method === 'POST' && (path === '/api/upload/sales' || path === '/api/upload/catalog')) {
-        const files = await uploadedFiles(request, hosted ? hostedMaxUpload : localMaxUpload);
-        const feed = path.endsWith('/sales') ? 'sales' : 'catalog';
-        const result = feed === 'sales' ? parseFiles(files, 'sales', 'upload') : parseFiles(files, 'catalog', 'upload');
-        if (store && result.rows.length) {
-          await store.save(feed, result);
-          notify();
-        }
-        if (hosted && result.rows.length) {
-          return sendJson(response, 200, { rowCount: result.rows.length, issues: result.issues });
-        }
-        return sendJson(response, result.rows.length ? 200 : 422, result);
       }
       if (request.method === 'GET' && (!hosted || path === '/') && Object.hasOwn(assets, path)) {
         const [filename, mediaType] = assets[path];
