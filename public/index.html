@@ -68,10 +68,10 @@
       </div>
       <div id="feedback" role="status" hidden></div>
       <section class="kpis" aria-label="Service overview" id="kpis">
-        <button class="kpi" data-kpi="all"><span class="kpi-icon green"><svg aria-hidden="true"><use href="#icon-activity"/></svg></span><span class="kpi-label">Serviceable machines</span><strong id="kpi-all">—</strong><small>Equipment units tracked</small></button>
-        <button class="kpi" data-kpi="overdue"><span class="kpi-icon red"><svg aria-hidden="true"><use href="#icon-warning"/></svg></span><span class="kpi-label">Overdue for service</span><strong id="kpi-overdue">—</strong><small>Past their due date</small></button>
-        <button class="kpi" data-kpi="soon"><span class="kpi-icon amber"><svg aria-hidden="true"><use href="#icon-clock"/></svg></span><span class="kpi-label" id="soon-label">Due within 30 days</span><strong id="kpi-soon">—</strong><small>Due today or coming up</small></button>
-        <button class="kpi" data-kpi="scheduled"><span class="kpi-icon blue"><svg aria-hidden="true"><use href="#icon-calendar"/></svg></span><span class="kpi-label">Upcoming scheduled</span><strong id="kpi-scheduled">—</strong><small>Beyond the due-soon window</small></button>
+        <button class="kpi" aria-haspopup="dialog" aria-controls="service-list" data-kpi="all"><span class="kpi-icon green"><svg aria-hidden="true"><use href="#icon-activity"/></svg></span><span class="kpi-label">Serviceable machines</span><strong id="kpi-all">—</strong><small>Equipment units tracked</small><svg class="kpi-chevron" aria-hidden="true"><use href="#icon-chevron"/></svg></button>
+        <button class="kpi" aria-haspopup="dialog" aria-controls="service-list" data-kpi="overdue"><span class="kpi-icon red"><svg aria-hidden="true"><use href="#icon-warning"/></svg></span><span class="kpi-label">Overdue for service</span><strong id="kpi-overdue">—</strong><small>Past their due date</small><svg class="kpi-chevron" aria-hidden="true"><use href="#icon-chevron"/></svg></button>
+        <button class="kpi" aria-haspopup="dialog" aria-controls="service-list" data-kpi="soon"><span class="kpi-icon amber"><svg aria-hidden="true"><use href="#icon-clock"/></svg></span><span class="kpi-label" id="soon-label">Due within 30 days</span><strong id="kpi-soon">—</strong><small>Due today or coming up</small><svg class="kpi-chevron" aria-hidden="true"><use href="#icon-chevron"/></svg></button>
+        <button class="kpi" aria-haspopup="dialog" aria-controls="service-list" data-kpi="scheduled"><span class="kpi-icon blue"><svg aria-hidden="true"><use href="#icon-calendar"/></svg></span><span class="kpi-label">Upcoming scheduled</span><strong id="kpi-scheduled">—</strong><small>Beyond the due-soon window</small><svg class="kpi-chevron" aria-hidden="true"><use href="#icon-chevron"/></svg></button>
       </section>
       <section class="panel" id="records-panel" aria-labelledby="table-heading">
         <div class="panel-heading">
@@ -105,6 +105,28 @@
     </main>
   </div>
 </div>
+<dialog id="service-list" class="service-list" aria-labelledby="service-list-title" aria-describedby="service-list-description">
+  <header class="service-list-header">
+    <div class="service-list-heading">
+      <span class="service-list-icon" id="service-list-icon" aria-hidden="true"></span>
+      <div><h2 id="service-list-title"></h2><p id="service-list-description"></p></div>
+    </div>
+    <form method="dialog"><button class="button icon-button service-list-close" aria-label="Close service list" autofocus><svg aria-hidden="true"><use href="#icon-close"/></svg></button></form>
+  </header>
+  <div class="service-list-body">
+    <div class="service-list-columns" aria-hidden="true"><span>Equipment / Facility</span><span>Service due</span><span>Status</span></div>
+    <ul id="service-list-rows" class="service-list-rows" aria-label="Matching equipment records"></ul>
+    <p id="service-list-empty" class="empty" hidden></p>
+  </div>
+  <div class="pagination service-list-pagination">
+    <span id="service-list-count" role="status"></span>
+    <div>
+      <button class="button" id="service-list-prev">Previous</button>
+      <span id="service-list-page"></span>
+      <button class="button" id="service-list-next">Next</button>
+    </div>
+  </div>
+</dialog>
 <dialog id="detail" aria-labelledby="detail-title">
   <div class="drawer-top"><span>Equipment details</span><form method="dialog"><button class="button icon-button" aria-label="Close details"><svg aria-hidden="true"><use href="#icon-close"/></svg></button></form></div>
   <div id="detail-content"></div>

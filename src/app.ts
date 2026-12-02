@@ -7,6 +7,13 @@ const views = {
   review: { label: 'Data review', title: 'Data review', description: 'Resolve incomplete catalog mappings and sale dates.', table: 'Records requiring review', hint: 'Open a record to see why it is waiting for review.' },
 } as const;
 type View = keyof typeof views;
+const cardLists = {
+  all: { title: 'Serviceable machines', icon: 'activity', empty: 'No serviceable equipment records are available.' },
+  overdue: { title: 'Overdue for service', icon: 'warning', empty: 'No equipment is overdue for service.' },
+  soon: { title: 'Due soon', icon: 'clock', empty: 'No equipment is due within this window.' },
+  scheduled: { title: 'Upcoming scheduled', icon: 'calendar', empty: 'No equipment is scheduled beyond this window.' },
+} as const;
+type CardList = keyof typeof cardLists;
 
 function get<T extends HTMLElement = HTMLElement>(id: string): T {
   const element = document.getElementById(id);
@@ -21,7 +28,12 @@ const regionSelect = get<HTMLSelectElement>('region');
 const horizonSelect = get<HTMLSelectElement>('horizon');
 const rows = get<HTMLTableSectionElement>('rows');
 const drawer = get<HTMLDialogElement>('detail');
+const serviceList = get<HTMLDialogElement>('service-list');
+const serviceListRows = get<HTMLUListElement>('service-list-rows');
 const pageSize = 10;
+const serviceListPageSize = 6;
+let selectedCard: CardList = 'all';
+let serviceListPage = 0;
 const facilityNames = new Map<string, string>();
 const searchable = new WeakMap<RecordView, string>();
 let ordered: Record<View, RecordView[]> = { queue: [], clients: [], review: [] };
@@ -217,15 +229,12 @@ function renderTable() {
   get<HTMLButtonElement>('next').disabled = page + 1 >= pages;
   get<HTMLButtonElement>('export').disabled = !filtered.length;
   get<HTMLButtonElement>('print-button').disabled = !filtered.length;
-  document.querySelectorAll<HTMLButtonElement>('[data-kpi]').forEach(button => {
-    const key = button.dataset.kpi;
-    button.setAttribute('aria-pressed', String(view === 'queue' && key !== 'all' && statusSelect.value === key));
-  });
 }
 
 function render() {
   renderCounts();
   renderTable();
+  if (serviceList.open) renderServiceList();
 }
 
 function navigate(next: View) {
@@ -335,6 +344,57 @@ function openDetails(row: RecordView) {
   drawer.showModal();
 }
 
+function renderServiceList() {
+  const card = cardLists[selectedCard];
+  const records = selectedCard === 'all'
+    ? [...ordered.queue, ...ordered.review.filter(row => row.status === 'date')]
+    : ordered.queue.filter(row => row.status === selectedCard);
+  const unitCount = records.reduce((sum, row) => sum + (row.quantity ?? 1), 0);
+  const totalPages = Math.max(1, Math.ceil(records.length / serviceListPageSize));
+  serviceListPage = Math.min(serviceListPage, totalPages - 1);
+  const start = serviceListPage * serviceListPageSize;
+  const visible = records.slice(start, start + serviceListPageSize);
+  serviceList.dataset.tone = selectedCard;
+  serviceList.dataset.hasRecords = String(records.length > 0);
+  get('service-list-icon').innerHTML = icon(card.icon);
+  get('service-list-title').textContent = selectedCard === 'soon' ? `Due within ${horizonSelect.value} days` : card.title;
+  get('service-list-description').textContent =
+    `${formatNumber(unitCount)} ${unitCount === 1 ? 'unit' : 'units'} across ${formatNumber(records.length)} ${records.length === 1 ? 'record' : 'records'}`;
+  serviceListRows.innerHTML = visible.map(row => `
+    <li><button class="service-list-row" data-id="${encode(row.id)}" aria-label="Details for ${encode(row.item)} at ${encode(row.client)}">
+      <span class="service-list-identity"><span class="service-list-name">${encode(row.item)}</span><span class="service-list-site">${encode(row.client)}</span></span>
+      <span class="service-list-date"><strong>${dateLabel(row.due)}</strong><small>${deltaLabel(row)}</small></span>
+      <span class="service-list-state">${badge(row.status)}${icon('chevron', 'row-chevron')}</span>
+    </button></li>`).join('');
+  const empty = get('service-list-empty');
+  empty.hidden = records.length > 0;
+  empty.textContent = dataset ? card.empty : initialError ? 'Equipment records are unavailable.' : 'Loading equipment records…';
+  get('service-list-count').textContent = records.length
+    ? `Showing ${formatNumber(start + 1)}–${formatNumber(start + visible.length)} of ${formatNumber(records.length)} records`
+    : '0 records';
+  get('service-list-page').textContent = `${serviceListPage + 1} / ${totalPages}`;
+  get<HTMLButtonElement>('service-list-prev').disabled = serviceListPage === 0;
+  get<HTMLButtonElement>('service-list-next').disabled = serviceListPage + 1 >= totalPages;
+}
+
+function changeServiceListPage(event: Event, step: number) {
+  const control = event.currentTarget as HTMLButtonElement;
+  serviceListPage += step;
+  renderServiceList();
+  serviceListRows.parentElement!.scrollTop = 0;
+  if (control.disabled) {
+    const other = get<HTMLButtonElement>(step === 1 ? 'service-list-prev' : 'service-list-next');
+    other.focus({ preventScroll: true });
+  }
+  if (!reduceMotion.matches) {
+    serviceListRows.getAnimations().forEach(animation => animation.cancel());
+    serviceListRows.animate(
+      [{ opacity: .68, transform: `translateY(${step * 5}px)` }, { opacity: 1, transform: 'translateY(0)' }],
+      { duration: 215, easing: 'cubic-bezier(.22, .8, .24, 1)' },
+    );
+  }
+}
+
 function csvField(value: string | number | null) {
   if (value === null) return '""';
   let text = String(value);
@@ -373,17 +433,21 @@ document.querySelectorAll<HTMLButtonElement>('[data-view]').forEach(button => {
 });
 document.querySelectorAll<HTMLButtonElement>('[data-kpi]').forEach(button => {
   button.addEventListener('click', () => {
-    const key = button.dataset.kpi ?? 'all';
-    if (key === 'all') {
-      search.value = '';
-      clientSelect.value = '';
-      regionSelect.value = '';
-    }
-    statusSelect.value = statusSelect.value === key ? 'all' : key;
-    page = 0;
-    renderTable();
+    selectedCard = button.dataset.kpi as CardList;
+    serviceListPage = 0;
+    renderServiceList();
+    serviceList.showModal();
+    serviceListRows.parentElement!.scrollTop = 0;
   });
 });
+get('service-list-prev').addEventListener('click', event => changeServiceListPage(event, -1));
+get('service-list-next').addEventListener('click', event => changeServiceListPage(event, 1));
+serviceList.addEventListener('click', event => {
+  if (event.target !== serviceList) return;
+  const { left, right, top, bottom } = serviceList.getBoundingClientRect();
+  if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) serviceList.close();
+});
+serviceListRows.addEventListener('click', openRecordFromClick);
 function flushSearch() {
   if (!searchFrame) return;
   cancelAnimationFrame(searchFrame);
@@ -407,12 +471,13 @@ get('prev').addEventListener('click', () => { if (page > 0) page--; renderTable(
 get('next').addEventListener('click', () => { page++; renderTable(); });
 get('export').addEventListener('click', exportCsv);
 get('print-button').addEventListener('click', printReport);
-rows.addEventListener('click', event => {
+function openRecordFromClick(event: Event) {
   if (!(event.target instanceof Element)) return;
-  const id = event.target.closest<HTMLTableRowElement>('[data-id]')?.dataset.id;
+  const id = event.target.closest<HTMLElement>('[data-id]')?.dataset.id;
   const row = id ? recordIndex.get(id) : undefined;
   if (row) openDetails(row);
-});
+}
+rows.addEventListener('click', openRecordFromClick);
 function rollDate() {
   if (todayInNairobi() !== today) refreshSchedule();
 }
